@@ -3,57 +3,479 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>مینی‌اپ تبلیغاتی</title>
+  <title>AdsBox</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
+    :root {
+      --bg: #f6f8fb;
+      --card: #ffffff;
+      --text: #141923;
+      --muted: #6c7688;
+      --blue: #1e73e8;
+      --blue-soft: #eaf2fe;
+      --coin-bg: #fff6dc;
+      --border: #e6ebf2;
+    }
+    * { box-sizing: border-box; font-family: Vazirmatn, system-ui, -apple-system, sans-serif; }
     body {
-      font-family: sans-serif;
       margin: 0;
-      padding: 24px;
-      background: var(--tg-theme-bg-color, #111);
-      color: var(--tg-theme-text-color, #fff);
+      background: var(--bg);
+      color: var(--text);
+      padding-bottom: 78px;
     }
-    .card {
-      border: 1px solid rgba(255,255,255,0.15);
-      border-radius: 14px;
-      padding: 18px;
+    .topbar {
+      background: var(--card);
+      padding: 12px 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 10;
     }
-    button {
-      margin-top: 16px;
+    .pill-coin {
+      background: var(--coin-bg);
+      border-radius: 999px;
+      padding: 6px 12px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 700;
+      font-size: 14px;
+    }
+    .coin-badge {
+      width: 20px; height: 20px; border-radius: 50%;
+      background: #f5b400; color: #fff;
+      display: inline-flex; align-items: center; justify-content: center;
+      font-size: 11px; font-weight: 900;
+    }
+    .pill-rank {
+      background: #f7ecec;
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .subtabs {
+      background: var(--card);
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      border-bottom: 1px solid var(--border);
+    }
+    .subtab {
+      padding: 12px 6px;
+      text-align: center;
+      font-size: 13px;
+      color: var(--muted);
+      cursor: pointer;
+      position: relative;
+      font-weight: 600;
+    }
+    .subtab.active { color: var(--text); }
+    .subtab.active::after {
+      content: "";
+      position: absolute;
+      bottom: 0; left: 20%; right: 20%;
+      height: 3px;
+      border-radius: 3px 3px 0 0;
+      background: var(--blue);
+    }
+    .container { padding: 14px 16px; }
+    .auto-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+    .toggle-pill {
+      background: var(--card);
+      border: 1px solid #cfd8e3;
+      border-radius: 999px;
+      padding: 5px 12px 5px 6px;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 700;
+    }
+    .switch {
+      width: 36px; height: 22px; border-radius: 999px;
+      background: #d3dbe6; position: relative; transition: .2s;
+    }
+    .switch::after {
+      content: ""; width: 18px; height: 18px; border-radius: 50%;
+      background: #fff; position: absolute; top: 2px; right: 2px; transition: .2s;
+    }
+    .toggle-pill.on { border-color: var(--blue); background: var(--blue-soft); color: var(--blue); }
+    .toggle-pill.on .switch { background: var(--blue); }
+    .toggle-pill.on .switch::after { transform: translateX(-14px); }
+    .timer-text { font-size: 12px; color: var(--muted); font-weight: 600; }
+
+    .channel-card {
+      text-align: center;
+      padding: 12px 8px 20px;
+    }
+    .avatar {
+      width: 148px; height: 148px;
+      border-radius: 50%;
+      background: #8c6cd6;
+      color: #fff;
+      font-size: 56px;
+      font-weight: 700;
+      display: flex; align-items: center; justify-content: center;
+      margin: 0 auto 18px;
+      box-shadow: 0 10px 24px rgba(140,108,214,.22);
+    }
+    .ch-title { font-size: 18px; font-weight: 800; margin: 0 0 6px; }
+    .ch-handle { font-size: 14px; color: var(--muted); margin: 0 0 24px; direction: ltr; }
+
+    .btn-primary {
       width: 100%;
-      padding: 12px;
       border: 0;
-      border-radius: 10px;
-      font-size: 15px;
+      border-radius: 999px;
+      background: var(--blue);
+      color: #fff;
+      padding: 14px 18px;
+      font-size: 16px;
+      font-weight: 700;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      box-shadow: 0 8px 18px rgba(30,115,232,.25);
+    }
+    .row-actions {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-top: 12px;
+    }
+    .btn-outline {
+      background: var(--card);
+      color: var(--blue);
+      border: 1.5px solid var(--blue);
+      border-radius: 999px;
+      padding: 11px 12px;
+      font-size: 14px;
+      font-weight: 700;
       cursor: pointer;
     }
+    .btn-soft {
+      background: var(--blue-soft);
+      color: var(--blue);
+      border: 0;
+      border-radius: 999px;
+      padding: 11px 12px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      width: 100%;
+      margin-top: 10px;
+    }
+    .status-box {
+      margin-top: 14px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 10px 12px;
+      font-size: 13px;
+      color: var(--muted);
+      text-align: center;
+    }
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px;
+    }
+    .bottom-nav {
+      position: fixed;
+      bottom: 0; left: 0; right: 0;
+      background: var(--card);
+      border-top: 1px solid var(--border);
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      padding: 6px 4px 10px;
+      z-index: 20;
+    }
+    .nav-item {
+      text-align: center;
+      font-size: 11px;
+      color: var(--muted);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+    }
+    .nav-item.active { color: var(--blue); font-weight: 700; }
+    .nav-icon {
+      width: 28px; height: 28px; border-radius: 50%;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 14px;
+    }
+    .nav-item.active .nav-icon.circle-brand {
+      background: var(--blue); color: #fff; font-weight: 800;
+    }
+    .hidden { display: none; }
   </style>
 </head>
 <body>
-  <div class="card">
-    <h2>خوش آمدید به مینی‌اپ تبلیغاتی</h2>
-    <p id="user-info">در حال دریافت اطلاعات کاربر...</p>
-    <button id="claim-btn">مشاهده کمپین تستی</button>
-    <p id="status"></p>
+  <div class="topbar">
+    <div class="pill-coin">
+      <span class="coin-badge">A</span>
+      <span id="coins">0</span>
+    </div>
+    <div class="pill-rank">
+      <span>🏆</span>
+      <span id="user-name">کاربر</span>
+    </div>
   </div>
 
-  <script>
-    const tg = window.Telegram.WebApp;
-    tg.ready();
-    tg.expand();
+  <div class="subtabs" id="subtabs">
+    <div class="subtab active" data-sub="join">عضویت</div>
+    <div class="subtab" data-sub="buy">خرید</div>
+    <div class="subtab" data-sub="transfer">انتقال</div>
+    <div class="subtab" data-sub="reward">جایزه</div>
+  </div>
 
-    const user = tg.initDataUnsafe?.user;
-    const userEl = document.getElementById("user-info");
-    if (user) {
-      userEl.textContent = `کاربر: ${user.first_name || ""} (ID: ${user.id})`;
-    } else {
-      userEl.textContent = "لطفاً مینی‌اپ را از داخل تلگرام باز کنید.";
+  <div class="container">
+    <!-- تب سکه / عضویت -->
+    <div id="view-coin">
+      <div id="sub-join">
+        <div class="auto-bar">
+          <button class="toggle-pill" id="auto-watch-btn" type="button">
+            <span class="switch"></span>
+            <span>مشاهده خودکار</span>
+          </button>
+          <span class="timer-text" id="timer-label">خاموش (هر ۲۰ ثانیه)</span>
+        </div>
+
+        <div class="channel-card">
+          <div class="avatar" id="ch-avatar">A</div>
+          <h2 class="ch-title" id="ch-title">AdsBox Channel 1</h2>
+          <p class="ch-handle" id="ch-handle">@AdsBoxChannel1</p>
+
+          <button class="btn-primary" id="open-join-btn" type="button">
+            <span>مشاهده و عضویت</span>
+            <span>+ ۵ سکه</span>
+          </button>
+
+          <div class="row-actions">
+            <button class="btn-outline" id="claim-joined-btn" type="button">عضو شدم (+۵)</button>
+            <button class="btn-outline" id="next-btn" type="button">بعدی ⏭</button>
+          </div>
+
+          <button class="btn-soft" id="claim-not-joined-btn" type="button">
+            فقط مشاهده کردم / عضو نشدم (+۱ سکه پاداش)
+          </button>
+
+          <div class="status-box" id="status-msg">
+            در حالت مشاهده خودکار، هر ۲۰ ثانیه یک کانال باز می‌شود.
+          </div>
+        </div>
+      </div>
+
+      <div id="sub-buy" class="panel hidden">
+        <h3>سفارش ممبر یا بازدید</h3>
+        <p style="color:var(--muted);font-size:13px;">یوزرنیم کانال را وارد کنید و تعداد را با سکه ثبت نمایید (در مرحله بعد به دیتابیس متصل می‌شود).</p>
+        <input id="order-channel" placeholder="@mychannel" style="width:100%;padding:10px;border:1px solid var(--border);border-radius:10px;margin-bottom:10px;" />
+        <button class="btn-primary" id="fake-order-btn" type="button">ثبت سفارش تستی (۱۰۰ سکه)</button>
+      </div>
+
+      <div id="sub-transfer" class="panel hidden">
+        <h3>انتقال سکه</h3>
+        <p style="color:var(--muted);font-size:13px;">امکان انتقال سکه بین کاربران پس از فعال‌سازی API سرور فعال می‌شود.</p>
+      </div>
+
+      <div id="sub-reward" class="panel hidden">
+        <h3>جایزه روزانه و دعوت</h3>
+        <button class="btn-primary" id="daily-btn" type="button">دریافت جایزه روزانه (+۱۰ سکه)</button>
+      </div>
+    </div>
+
+    <div id="view-home" class="panel hidden">
+      <h3>خانه AdsBox</h3>
+      <p style="color:var(--muted);font-size:13px;">خوش آمدید! برای شروع کسب سکه روی تب «سکه» در پایین بزنید.</p>
+    </div>
+
+    <div id="view-events" class="panel hidden">
+      <h3>رویدادها و ماموریت‌ها</h3>
+      <p style="color:var(--muted);font-size:13px;">ماموریت‌های ویژه به‌زودی در این بخش قرار می‌گیرند.</p>
+    </div>
+
+    <div id="view-orders" class="panel hidden">
+      <h3>سفارش‌های من</h3>
+      <div id="orders-list" style="color:var(--muted);font-size:13px;">هنوز سفارشی ثبت نشده است.</div>
+    </div>
+
+    <div id="view-profile" class="panel hidden">
+      <h3>پروفایل</h3>
+      <p id="profile-info" style="font-size:14px;"></p>
+    </div>
+  </div>
+
+  <nav class="bottom-nav">
+    <div class="nav-item" data-nav="home"><div class="nav-icon">🏠</div><span>خانه</span></div>
+    <div class="nav-item" data-nav="events"><div class="nav-icon">🏆</div><span>رویداد</span></div>
+    <div class="nav-item active" data-nav="coin"><div class="nav-icon circle-brand">A</div><span>سکه</span></div>
+    <div class="nav-item" data-nav="orders"><div class="nav-icon">📋</div><span>سفارشات</span></div>
+    <div class="nav-item" data-nav="profile"><div class="nav-icon">👤</div><span>پروفایل</span></div>
+  </nav>
+
+  <script>
+    const tg = window.Telegram?.WebApp;
+    if (tg) { tg.ready(); tg.expand(); }
+
+    const channels = [
+      { title: "AdsBox Channel 1", username: "AdsBoxChannel1" },
+      { title: "AdsBox Channel 2", username: "AdsBoxChannel2" },
+      { title: "AdsBox Channel 3", username: "AdsBoxChannel3" }
+    ];
+
+    let coins = Number(localStorage.getItem("adsbox_coins") || "0");
+    let idx = 0;
+    let autoWatch = false;
+    let secondsLeft = 20;
+    let timerId = null;
+    let openedCurrent = false;
+
+    const user = tg?.initDataUnsafe?.user;
+    document.getElementById("user-name").textContent = user?.first_name || "کاربر";
+    document.getElementById("profile-info").textContent =
+      `نام: ${user?.first_name || "نامشخص"} | ID: ${user?.id || "نامشخص"}`;
+
+    function renderCoins() {
+      document.getElementById("coins").textContent = coins.toLocaleString("fa-IR");
+      localStorage.setItem("adsbox_coins", String(coins));
     }
 
-    document.getElementById("claim-btn").addEventListener("click", () => {
-      document.getElementById("status").textContent = "کمپین تستی فعال شد! (مرحله بعدی: اتصال به سرور)";
-      tg.HapticFeedback?.notificationOccurred("success");
+    function renderChannel() {
+      const ch = channels[idx % channels.length];
+      document.getElementById("ch-avatar").textContent = ch.title.charAt(0).toUpperCase();
+      document.getElementById("ch-title").textContent = ch.title;
+      document.getElementById("ch-handle").textContent = "@" + ch.username;
+      openedCurrent = false;
+    }
+
+    function openChannel(ch) {
+      const url = `https://t.me/${ch.username}`;
+      if (tg?.openTelegramLink) tg.openTelegramLink(url);
+      else window.open(url, "_blank");
+      openedCurrent = true;
+    }
+
+    function addReward(amount, text) {
+      coins += amount;
+      renderCoins();
+      document.getElementById("status-msg").textContent = text;
+      tg?.HapticFeedback?.notificationOccurred("success");
+      idx = (idx + 1) % channels.length;
+      renderChannel();
+    }
+
+    function startAutoWatch() {
+      stopAutoWatch();
+      autoWatch = true;
+      secondsLeft = 20;
+      const btn = document.getElementById("auto-watch-btn");
+      btn.classList.add("on");
+      openChannel(channels[idx % channels.length]);
+      document.getElementById("status-msg").textContent = "مشاهده خودکار روشن شد؛ کانال فعلی باز شد.";
+
+      timerId = setInterval(() => {
+        secondsLeft -= 1;
+        document.getElementById("timer-label").textContent = `روشن (${secondsLeft}s تا بعدی)`;
+        if (secondsLeft <= 0) {
+          addReward(1, "مشاهده خودکار تکمیل شد (+۱ سکه پاداش) و کانال بعدی باز شد.");
+          secondsLeft = 20;
+          openChannel(channels[idx % channels.length]);
+        }
+      }, 1000);
+      document.getElementById("timer-label").textContent = `روشن (${secondsLeft}s تا بعدی)`;
+    }
+
+    function stopAutoWatch() {
+      autoWatch = false;
+      clearInterval(timerId);
+      timerId = null;
+      document.getElementById("auto-watch-btn").classList.remove("on");
+      document.getElementById("timer-label").textContent = "خاموش (هر ۲۰ ثانیه)";
+    }
+
+    document.getElementById("auto-watch-btn").addEventListener("click", () => {
+      if (autoWatch) stopAutoWatch();
+      else startAutoWatch();
     });
+
+    document.getElementById("open-join-btn").addEventListener("click", () => {
+      openChannel(channels[idx % channels.length]);
+      document.getElementById("status-msg").textContent = "کانال باز شد؛ پس از عضویت «عضو شدم (+۵)» را بزنید.";
+    });
+
+    document.getElementById("claim-joined-btn").addEventListener("click", () => {
+      if (!openedCurrent) {
+        document.getElementById("status-msg").textContent = "ابتدا کانال را باز کنید.";
+        return;
+      }
+      addReward(5, "عضویت ثبت شد (+۵ سکه).");
+    });
+
+    document.getElementById("claim-not-joined-btn").addEventListener("click", () => {
+      addReward(1, "پاداش مشاهده بدون عضویت ثبت شد (+۱ سکه).");
+    });
+
+    document.getElementById("next-btn").addEventListener("click", () => {
+      idx = (idx + 1) % channels.length;
+      renderChannel();
+      secondsLeft = 20;
+    });
+
+    document.getElementById("daily-btn").addEventListener("click", () => {
+      coins += 10;
+      renderCoins();
+      alert("۱۰ سکه جایزه روزانه اضافه شد.");
+    });
+
+    document.getElementById("fake-order-btn").addEventListener("click", () => {
+      const ch = document.getElementById("order-channel").value.trim() || "@channel";
+      if (coins < 100) return alert("سکه کافی نیست (نیاز به ۱۰۰ سکه).");
+      coins -= 100;
+      renderCoins();
+      document.getElementById("orders-list").innerHTML = `<div>سفارش برای ${ch} ثبت شد.</div>`;
+    });
+
+    document.querySelectorAll(".subtab").forEach(tab => {
+      tab.addEventListener("click", () => {
+        document.querySelectorAll(".subtab").forEach(t => t.classList.remove("active"));
+        tab.classList.add("active");
+        const target = tab.dataset.sub;
+        ["join", "buy", "transfer", "reward"].forEach(name => {
+          document.getElementById("sub-" + name).classList.toggle("hidden", name !== target);
+        });
+      });
+    });
+
+    document.querySelectorAll(".nav-item").forEach(item => {
+      item.addEventListener("click", () => {
+        document.querySelectorAll(".nav-item").forEach(i => i.classList.remove("active"));
+        item.classList.add("active");
+        const target = item.dataset.nav;
+        ["home", "events", "coin", "orders", "profile"].forEach(name => {
+          document.getElementById("view-" + name).classList.toggle("hidden", name !== target);
+        });
+      });
+    });
+
+    renderCoins();
+    renderChannel();
   </script>
 </body>
 </html>
