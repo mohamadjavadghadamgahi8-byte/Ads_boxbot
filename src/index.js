@@ -36,7 +36,8 @@ async function validateTelegramInitData(initData, botToken, maxAgeSeconds = 8640
   if (diff !== 0) throw new Error('telegram_auth_invalid');
   const userRaw = params.get('user');
   if (!userRaw) throw new Error('telegram_user_missing');
-  const user = JSON.parse(userRaw);
+  let user;
+  try { user = JSON.parse(userRaw); } catch { throw new Error('telegram_user_malformed'); }
   if (!user.id) throw new Error('telegram_user_missing');
   return user;
 }
@@ -58,29 +59,38 @@ async function supabaseRpc(env, name, args) {
 
 export default {
   async fetch(request, env) {
-    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: corsHeaders });
     const url = new URL(request.url);
-    if (url.pathname === '/health' && request.method === 'GET') return json({ ok: true, service: 'AdsBox API', stage: 1 });
-    if (url.pathname !== '/api/bootstrap' || request.method !== 'POST') return json({ ok: false, error: 'not_found' }, 404);
 
-    try {
-      for (const key of ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'TELEGRAM_BOT_TOKEN']) {
-        if (!env[key]) throw new Error(`missing_server_config_${key}`);
-      }
-      const initData = request.headers.get('X-Telegram-Init-Data');
-      const telegramUser = await validateTelegramInitData(initData, env.TELEGRAM_BOT_TOKEN);
-      const result = await supabaseRpc(env, 'adsbox_bootstrap_user', {
-        p_telegram_user_id: telegramUser.id,
-        p_first_name: telegramUser.first_name || '',
-        p_last_name: telegramUser.last_name || null,
-        p_username: telegramUser.username || null,
-        p_photo_url: telegramUser.photo_url || null,
-      });
-      return json({ ok: true, data: result });
-    } catch (error) {
-      const message = String(error?.message || 'internal_error');
-      const status = message.startsWith('telegram_') ? 401 : 500;
-      return json({ ok: false, error: message }, status);
+    if (url.pathname === '/health' && request.method === 'GET') {
+      return json({ ok: true, service: 'AdsBox API', stage: 1, frontend: 'enabled' });
     }
+
+    if (url.pathname === '/api/bootstrap') {
+      if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: corsHeaders });
+      if (request.method !== 'POST') return json({ ok: false, error: 'method_not_allowed' }, 405);
+      try {
+        for (const key of ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'TELEGRAM_BOT_TOKEN']) {
+          if (!env[key]) throw new Error(`missing_server_config_${key}`);
+        }
+        const initData = request.headers.get('X-Telegram-Init-Data');
+        const telegramUser = await validateTelegramInitData(initData, env.TELEGRAM_BOT_TOKEN);
+        const result = await supabaseRpc(env, 'adsbox_bootstrap_user', {
+          p_telegram_user_id: telegramUser.id,
+          p_first_name: telegramUser.first_name || '',
+          p_last_name: telegramUser.last_name || null,
+          p_username: telegramUser.username || null,
+          p_photo_url: telegramUser.photo_url || null,
+        });
+        return json({ ok: true, data: result });
+      } catch (error) {
+        const message = String(error?.message || 'internal_error');
+        const status = message.startsWith('telegram_') ? 401 : 500;
+        return json({ ok: false, error: message }, status);
+      }
+    }
+
+    // Serve the mini-app static files for / and other non-API paths.
+    if (env.ASSETS) return env.ASSETS.fetch(request);
+    return json({ ok: false, error: 'not_found' }, 404);
   },
 };
