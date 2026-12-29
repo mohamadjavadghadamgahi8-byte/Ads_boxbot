@@ -1,0 +1,6 @@
+name = "adsbox-api"
+main = "src/index.js"
+compatibility_date = "2026-12-29"
+
+[vars]
+# Set ADMIN_TELEGRAM_ID in Cloudflare as a variable/secret when admin routes are added.
