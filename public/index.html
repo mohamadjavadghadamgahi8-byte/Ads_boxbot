@@ -122,7 +122,7 @@
       console.error('AdsBox bootstrap failed:', error);
       $('user-name').textContent = 'خطا در ورود';
       $('profile-info').textContent = 'دریافت اطلاعات حساب ناموفق بود. لطفاً دوباره مینی‌اپ را از ربات باز کنید.';
-      showError('اتصال به سرور یا تأیید هویت تلگرام ناموفق بود. لطفاً اتصال اینترنت و تنظیمات ربات را بررسی و دوباره تلاش کنید.');
+      showError('جزئیات خطا: ' + (error.message || 'unknown_error'));
     } finally {
       document.body.classList.remove('loading');
     }
