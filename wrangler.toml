@@ -6,3 +6,14 @@ compatibility_date = "2026-12-29"
 directory = "./public"
 binding = "ASSETS"
 run_worker_first = true
+
+[[durable_objects.bindings]]
+name = "MEMBERSHIP_CHECK_QUEUE"
+class_name = "MembershipCheckQueue"
+
+[exports.MembershipCheckQueue]
+type = "durable-object"
+storage = "sqlite"
+
+[observability]
+enabled = true
