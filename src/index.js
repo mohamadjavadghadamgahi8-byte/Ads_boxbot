@@ -5,8 +5,11 @@ const corsHeaders = {
   'Content-Type': 'application/json; charset=utf-8',
 };
 
-function json(data, status = 200) {
-  return new Response(JSON.stringify(data), { status, headers: corsHeaders });
+function json(data, status = 200, extraHeaders = {}) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { ...corsHeaders, ...extraHeaders },
+  });
 }
 
 function hex(buffer) {
@@ -16,6 +19,15 @@ function hex(buffer) {
 async function hmac(keyBytes, message) {
   const key = await crypto.subtle.importKey('raw', keyBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   return new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message)));
+}
+
+function constantTimeEqual(left, right) {
+  const a = new TextEncoder().encode(String(left));
+  const b = new TextEncoder().encode(String(right));
+  let diff = a.length ^ b.length;
+  const length = Math.max(a.length, b.length);
+  for (let i = 0; i < length; i++) diff |= (a[i] || 0) ^ (b[i] || 0);
+  return diff === 0;
 }
 
 async function validateTelegramInitData(initData, botToken, maxAgeSeconds = 86400) {
@@ -30,10 +42,7 @@ async function validateTelegramInitData(initData, botToken, maxAgeSeconds = 8640
   const dataCheckString = [...params.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v}`).join('\n');
   const secretKey = await hmac(new TextEncoder().encode('WebAppData'), botToken);
   const calculatedHash = hex(await hmac(secretKey, dataCheckString));
-  if (calculatedHash.length !== receivedHash.length) throw new Error('telegram_auth_invalid');
-  let diff = 0;
-  for (let i = 0; i < calculatedHash.length; i++) diff |= calculatedHash.charCodeAt(i) ^ receivedHash.toLowerCase().charCodeAt(i);
-  if (diff !== 0) throw new Error('telegram_auth_invalid');
+  if (!constantTimeEqual(calculatedHash.toLowerCase(), receivedHash.toLowerCase())) throw new Error('telegram_auth_invalid');
   const userRaw = params.get('user');
   if (!userRaw) throw new Error('telegram_user_missing');
   let user;
@@ -42,7 +51,7 @@ async function validateTelegramInitData(initData, botToken, maxAgeSeconds = 8640
   return user;
 }
 
-async function supabaseRpc(env, name, args) {
+async function supabaseRpc(env, name, args, timeoutMs = 1800) {
   const response = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/${name}`, {
     method: 'POST',
     headers: {
@@ -51,10 +60,41 @@ async function supabaseRpc(env, name, args) {
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(args),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   const body = await response.text();
   if (!response.ok) throw new Error(`database_error_${response.status}: ${body.slice(0, 300)}`);
   return body ? JSON.parse(body) : null;
+}
+
+function isUuid(value) {
+  return typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+}
+
+async function telegramMembership(env, row) {
+  const response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/getChatMember`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chat_id: row.chat_id, user_id: row.telegram_user_id }),
+    signal: AbortSignal.timeout(1400),
+  });
+  const payload = await response.json();
+  if (!response.ok || payload?.ok !== true || !payload.result) {
+    throw new Error(`telegram_membership_check_failed_${response.status}: ${String(payload?.description || 'invalid_response').slice(0, 180)}`);
+  }
+  const member = payload.result;
+  if (member.status === 'creator' || member.status === 'administrator' || member.status === 'member') return true;
+  if (member.status === 'restricted') return member.is_member === true;
+  if (member.status === 'left' || member.status === 'kicked') return false;
+  throw new Error(`telegram_unknown_member_status_${String(member.status || 'missing')}`);
+}
+
+async function recordMembership(env, item) {
+  return supabaseRpc(env, 'adsbox_record_membership_check_result', {
+    p_session_id: item.session_id,
+    p_claim_token: item.claim_token,
+    p_is_member: item.is_member,
+  }, 1600);
 }
 
 export default {
@@ -62,7 +102,35 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname === '/health' && request.method === 'GET') {
-      return json({ ok: true, service: 'AdsBox API', stage: 1, frontend: 'enabled' });
+      return json({ ok: true, service: 'AdsBox API', stage: 2, membership_queue: 'durable-object' });
+    }
+
+    if (url.pathname === '/internal/membership-checks/wake') {
+      if (request.method !== 'POST') return json({ ok: false, error: 'method_not_allowed' }, 405);
+      if (!env.ADSBOX_WEBHOOK_SECRET) return json({ ok: false, error: 'webhook_secret_not_configured' }, 503);
+      const authorization = request.headers.get('Authorization') || '';
+      if (!constantTimeEqual(authorization, `Bearer ${env.ADSBOX_WEBHOOK_SECRET}`)) {
+        return json({ ok: false, error: 'unauthorized' }, 401);
+      }
+      let body;
+      try { body = await request.json(); } catch { return json({ ok: false, error: 'invalid_json' }, 400); }
+      if (body?.event !== 'manual_membership_check_ready' || !isUuid(body?.session_id)) {
+        return json({ ok: false, error: 'invalid_event' }, 400);
+      }
+      if (!env.MEMBERSHIP_CHECK_QUEUE) return json({ ok: false, error: 'durable_object_binding_missing' }, 503);
+      // Eight deterministic shards avoid funneling every manual-view event
+      // through one globally serialized Durable Object. PostgreSQL SKIP LOCKED
+      // keeps concurrent shards from claiming the same session.
+      const shard = parseInt(body.session_id.slice(0, 2), 16) % 8;
+      const id = env.MEMBERSHIP_CHECK_QUEUE.idFromName(`manual-view-membership-checks-${shard}`);
+      const stub = env.MEMBERSHIP_CHECK_QUEUE.get(id);
+      const response = await stub.fetch('https://membership-queue.internal/wake', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_id: body.session_id }),
+      });
+      if (!response.ok) return json({ ok: false, error: 'queue_wake_failed' }, 502);
+      return json({ ok: true, accepted: true }, 202);
     }
 
     if (url.pathname === '/api/bootstrap') {
@@ -89,8 +157,135 @@ export default {
       }
     }
 
-    // Serve the mini-app static files for / and other non-API paths.
     if (env.ASSETS) return env.ASSETS.fetch(request);
     return json({ ok: false, error: 'not_found' }, 404);
   },
 };
+
+/**
+ * Eight deterministic Durable Object shards coordinate the manual-view queue.
+ * Each shard persists wake generations and ambiguous result writes, then uses
+ * alarms to retry transient failures without depending on the Mini App staying open.
+ */
+export class MembershipCheckQueue {
+  constructor(ctx, env) {
+    this.ctx = ctx;
+    this.env = env;
+  }
+
+  async fetch(request) {
+    if (request.method !== 'POST') return new Response('Method Not Allowed', { status: 405 });
+    const url = new URL(request.url);
+    if (url.pathname !== '/wake') return new Response('Not Found', { status: 404 });
+    let body;
+    try { body = await request.json(); } catch { return new Response('Bad Request', { status: 400 }); }
+    if (!isUuid(body?.session_id)) return new Response('Bad Request', { status: 400 });
+
+    await this.ctx.storage.transaction(async txn => {
+      const generation = (await txn.get('wake_generation')) || 0;
+      await txn.put('wake_generation', generation + 1);
+      await txn.put('last_wake_session_id', body.session_id);
+      await txn.put('claim_failures', 0);
+    });
+    await this.ctx.storage.setAlarm(Date.now() + 50);
+    return Response.json({ ok: true, accepted: true }, { status: 202 });
+  }
+
+  async alarm() {
+    const generationAtStart = (await this.ctx.storage.get('wake_generation')) || 0;
+    let nextAlarmAt = null;
+    const storedRetryAt = await this.ctx.storage.get('retry_at');
+    if (storedRetryAt && storedRetryAt <= Date.now()) await this.ctx.storage.delete('retry_at');
+
+    // Retry result writes first. A timeout may have happened after PostgreSQL
+    // committed the result; the RPC safely returns already_recorded then.
+    const pendingResults = (await this.ctx.storage.get('pending_results')) || [];
+    const pendingOutcomes = await Promise.all(pendingResults.map(async item => {
+      try {
+        const result = await recordMembership(this.env, item);
+        return { item, keep: !['recorded', 'already_recorded', 'result_conflict', 'claim_invalid_or_expired'].includes(result), retryClaim: result === 'claim_invalid_or_expired' };
+      } catch {
+        return { item, keep: true, retryClaim: false };
+      }
+    }));
+    const remainingResults = pendingOutcomes.filter(x => x.keep).map(x => x.item);
+    await this.ctx.storage.put('pending_results', remainingResults);
+    if (remainingResults.length) nextAlarmAt = Math.min(nextAlarmAt || Infinity, Date.now() + 500);
+    if (pendingOutcomes.some(x => x.retryClaim)) nextAlarmAt = Math.min(nextAlarmAt || Infinity, Date.now() + 100);
+
+    // A single batch is claimed atomically by Supabase (maximum five rows).
+    try {
+      for (const key of ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'TELEGRAM_BOT_TOKEN']) {
+        if (!this.env[key]) throw new Error(`missing_server_config_${key}`);
+      }
+      const claimed = await supabaseRpc(this.env, 'adsbox_claim_membership_checks', {}, 1800);
+      const rows = Array.isArray(claimed) ? claimed : [];
+      const outcomes = await Promise.all(rows.map(async row => {
+        try {
+          const is_member = await telegramMembership(this.env, row);
+          return { session_id: row.session_id, claim_token: row.claim_token, is_member, outcome: 'result' };
+        } catch {
+          return {
+            claim_expires_at: row.claim_expires_at,
+            membership_check_deadline: row.membership_check_deadline,
+            outcome: 'retry',
+          };
+        }
+      }));
+
+      const newPending = outcomes
+        .filter(outcome => outcome.outcome === 'result')
+        .map(outcome => ({ session_id: outcome.session_id, claim_token: outcome.claim_token, is_member: outcome.is_member }));
+      for (const outcome of outcomes.filter(x => x.outcome === 'retry')) {
+        const retryAt = Date.parse(outcome.claim_expires_at) + 100;
+        if (Number.isFinite(retryAt) && retryAt + 4500 < Date.parse(outcome.membership_check_deadline)) {
+          const previousRetryAt = (await this.ctx.storage.get('retry_at')) || Infinity;
+          await this.ctx.storage.put('retry_at', Math.min(previousRetryAt, retryAt));
+        }
+      }
+
+      if (newPending.length) {
+        const current = (await this.ctx.storage.get('pending_results')) || [];
+        const combined = [...current, ...newPending];
+        await this.ctx.storage.put('pending_results', combined);
+        const writes = await Promise.all(combined.map(async item => {
+          try {
+            const result = await recordMembership(this.env, item);
+            return { item, keep: !['recorded', 'already_recorded', 'result_conflict', 'claim_invalid_or_expired'].includes(result), retryClaim: result === 'claim_invalid_or_expired' };
+          } catch {
+            return { item, keep: true, retryClaim: false };
+          }
+        }));
+        const stillPending = writes.filter(x => x.keep).map(x => x.item);
+        await this.ctx.storage.put('pending_results', stillPending);
+        if (stillPending.length) nextAlarmAt = Math.min(nextAlarmAt || Infinity, Date.now() + 500);
+        if (writes.some(x => x.retryClaim)) nextAlarmAt = Math.min(nextAlarmAt || Infinity, Date.now() + 100);
+      }
+      await this.ctx.storage.put('claim_failures', 0);
+
+      // A full batch means there may be more eligible rows; drain immediately.
+      if (rows.length === 5) nextAlarmAt = Math.min(nextAlarmAt || Infinity, Date.now() + 100);
+    } catch {
+      const failures = (await this.ctx.storage.get('claim_failures')) || 0;
+      if (failures < 5) {
+        const delay = Math.min(2000, 250 * (2 ** Math.min(failures, 3)));
+        await this.ctx.storage.put('claim_failures', failures + 1);
+        nextAlarmAt = Math.min(nextAlarmAt || Infinity, Date.now() + delay);
+      }
+    }
+
+    const generationAfterWork = (await this.ctx.storage.get('wake_generation')) || 0;
+    await this.ctx.storage.put('last_processed_generation', generationAtStart);
+    if (generationAfterWork > generationAtStart) {
+      nextAlarmAt = Math.min(nextAlarmAt || Infinity, Date.now() + 50);
+    }
+
+    const pending = (await this.ctx.storage.get('pending_results')) || [];
+    if (pending.length) nextAlarmAt = Math.min(nextAlarmAt || Infinity, Date.now() + 500);
+    const retryAt = (await this.ctx.storage.get('retry_at')) || null;
+    if (retryAt && retryAt > Date.now()) nextAlarmAt = Math.min(nextAlarmAt || Infinity, retryAt);
+    if (nextAlarmAt !== null && Number.isFinite(nextAlarmAt)) {
+      await this.ctx.storage.setAlarm(Math.max(Date.now() + 50, nextAlarmAt));
+    }
+  }
+}
