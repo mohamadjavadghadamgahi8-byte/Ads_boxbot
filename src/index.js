@@ -102,7 +102,33 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname === '/health' && request.method === 'GET') {
-      return json({ ok: true, service: 'AdsBox API', stage: 2, membership_queue: 'durable-object' });
+      if (!env.MEMBERSHIP_CHECK_QUEUE) {
+        return json({ ok: false, service: 'AdsBox API', stage: 2, membership_queue: 'binding_missing' }, 503);
+      }
+      try {
+        // A harmless read-only ping verifies the production binding and DO class
+        // without requiring webhook credentials or touching Supabase/Telegram.
+        const healthId = env.MEMBERSHIP_CHECK_QUEUE.idFromName('adsbox-membership-queue-health');
+        const healthStub = env.MEMBERSHIP_CHECK_QUEUE.get(healthId);
+        const healthResponse = await healthStub.fetch('https://membership-queue.internal/health', {
+          method: 'GET',
+          signal: AbortSignal.timeout(2000),
+        });
+        if (!healthResponse.ok) throw new Error(`durable_object_health_${healthResponse.status}`);
+        const health = await healthResponse.json();
+        if (health?.ok !== true || health?.class !== 'MembershipCheckQueue') {
+          throw new Error('durable_object_health_invalid');
+        }
+        return json({ ok: true, service: 'AdsBox API', stage: 2, membership_queue: 'connected' });
+      } catch (error) {
+        return json({
+          ok: false,
+          service: 'AdsBox API',
+          stage: 2,
+          membership_queue: 'unavailable',
+          error: String(error?.message || 'durable_object_unavailable'),
+        }, 503);
+      }
     }
 
     if (url.pathname === '/internal/membership-checks/wake') {
@@ -174,8 +200,11 @@ export class MembershipCheckQueue {
   }
 
   async fetch(request) {
-    if (request.method !== 'POST') return new Response('Method Not Allowed', { status: 405 });
     const url = new URL(request.url);
+    if (url.pathname === '/health' && request.method === 'GET') {
+      return Response.json({ ok: true, class: 'MembershipCheckQueue' });
+    }
+    if (request.method !== 'POST') return new Response('Method Not Allowed', { status: 405 });
     if (url.pathname !== '/wake') return new Response('Not Found', { status: 404 });
     let body;
     try { body = await request.json(); } catch { return new Response('Bad Request', { status: 400 }); }
